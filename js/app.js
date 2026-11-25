@@ -3,6 +3,8 @@ import { initRouter, navigate, getPath, refreshRoute } from './router.js';
 import { clearUser, getUser, setUser, subscribe } from './store.js';
 import { renderHome } from './pages/home.js';
 import { renderOrder } from './pages/order.js';
+import { renderTrack } from './pages/track.js';
+import { renderRate } from './pages/rate.js';
 import { renderDriver } from './pages/driver.js';
 import { startSimulation } from './sim.js';
 
@@ -27,6 +29,8 @@ const DEMO_ACCOUNTS = [
 const routes = [
   { path: '/', roles: ['client'], render: renderHome },
   { path: '/order', roles: ['client'], render: renderOrder },
+  { path: '/track/:id', roles: ['client'], render: renderTrack },
+  { path: '/rate/:id', roles: ['client'], render: renderRate },
   { path: '/driver', roles: ['driver'], render: renderDriver },
   {
     path: '/admin',

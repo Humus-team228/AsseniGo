@@ -38,12 +38,13 @@ export function isBlocked(driver, threshold) {
     || isBelowThreshold(readNumber(driver.rating, START_RATING), threshold);
 }
 
-// Скидка 5 % на каждый 10-й завершённый заказ клиента, суммарно не выше 5 %.
+// Скидка 5 % на каждый 10-й завершённый заказ клиента, не выше 5 %.
+// completedOrders — уже завершённые: скидку получает заказ, который станет 10-м.
 export function calcDiscountPct(completedOrders, tariffs) {
   const count = readNumber(completedOrders, 0);
   const every = readNumber(tariffs && tariffs.discountEvery, 10);
   const max = readNumber(tariffs && tariffs.discountPct, 5);
-  if (count <= 0 || every <= 0 || count % every !== 0) return 0;
+  if (count < 0 || every <= 0 || (count + 1) % every !== 0) return 0;
   return Math.min(max, 5);
 }
 
