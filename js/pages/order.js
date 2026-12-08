@@ -1,21 +1,28 @@
 import * as api from '../api.js';
 import { pickDriver, buildAssignment } from '../logic/dispatch.js';
+import { calcPrice } from '../logic/pricing.js';
 import { createMap } from '../map.js';
-import { clearDraft, getDraft, getUser, saveDraft } from '../store.js';
+import { clearDraft, getDraft, getUser, saveDraft, subscribeData } from '../store.js';
 
 const VOLUMES = [2, 4, 6, 8, 10];
 const SUPPORT_PHONE = '8 800 000-00-00';
+const WEATHER_LABELS = { clear: 'ясно', rain: 'дождь', snow: 'снег', frost: 'мороз' };
 const kmFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
-// ДОПУЩЕНИЕ: выбор времени отключён, заказ оформляется только «сейчас»
-// (FEATURES.scheduleOrder = false).
+const priceFormatter = new Intl.NumberFormat('ru-RU');
+// ДОПУЩЕНИЕ: выбор времени отключён, заказ оформляется только «сейчас».
 const NO_DRIVERS_NOTE = 'Свободных машин нет, оператор свяжется с вами.';
 
 export async function renderOrder(container) {
   const user = getUser();
-  const drivers = await api.getDrivers();
+  const [drivers, orders, clients, initialTariffs] = await Promise.all([
+    api.getDrivers(), api.getOrders(), api.getClients(), api.getTariffs(),
+  ]);
+  let tariffs = initialTariffs;
+  const client = clients.find((item) => item.id === user.id) || null;
+  const completedOrders = client ? Number(client.completedOrders) || 0 : 0;
+
   const draft = getDraft();
   const draftBelongsToUser = draft && draft.clientId === user.id;
-
   const state = {
     address: draftBelongsToUser && typeof draft.address === 'string' ? draft.address : '',
     volumeM3: draftBelongsToUser && VOLUMES.includes(Number(draft.volumeM3)) ? Number(draft.volumeM3) : 4,
@@ -31,6 +38,7 @@ export async function renderOrder(container) {
         <h2 id="success-title"></h2>
         <p class="order-id" id="success-id"></p>
         <p id="success-summary"></p>
+        <p id="success-price"></p>
         <dl class="summary" id="success-reason" hidden>
           <div class="summary__row"><dt>Машина</dt><dd id="reason-car"></dd></div>
           <div class="summary__row"><dt>Расстояние</dt><dd id="reason-distance"></dd></div>
@@ -39,7 +47,10 @@ export async function renderOrder(container) {
         </dl>
         <p class="hint" id="success-note"></p>
         <p class="hint">Оплата: наличными водителю.</p>
-        <a class="btn btn--ghost" href="#/">На главную</a>
+        <div class="hero__actions">
+          <a class="btn btn--primary" id="success-track" href="#/">Следить за машиной</a>
+          <a class="btn btn--ghost" href="#/">На главную</a>
+        </div>
       </div>
       <div class="map-wrap">
         <div id="order-map" class="map map--order"><div class="map-loading">Загружаем карту…</div></div>
@@ -66,6 +77,15 @@ export async function renderOrder(container) {
             <p class="hint" id="point-hint">Нажмите на карту, чтобы поставить точку. Так водитель быстрее найдёт адрес.</p>
             <p class="hint" id="point-value">Точка не выбрана</p>
           </div>
+          <div class="price-slot">
+            <span>Стоимость</span>
+            <strong id="price-total">— ₽</strong>
+            <p class="hint" id="price-note"></p>
+            <details class="price-details">
+              <summary>Расшифровка цены</summary>
+              <dl class="summary" id="price-breakdown"></dl>
+            </details>
+          </div>
           <p class="form-error" id="order-error" role="alert"></p>
           <button class="btn btn--primary btn--block" id="submit-order" type="submit">Оформить заказ</button>
           <div class="support-note">
@@ -82,11 +102,6 @@ export async function renderOrder(container) {
             <div class="summary__row"><dt>Машина</dt><dd>Назначит система</dd></div>
             <div class="summary__row"><dt>Оплата</dt><dd>Наличными водителю</dd></div>
           </dl>
-          <div class="price-slot">
-            <span>Стоимость</span>
-            <strong>— ₽</strong>
-            <p class="hint">Расчёт цены появится здесь на следующем этапе. Сейчас заказ сохраняется без стоимости.</p>
-          </div>
         </aside>
       </div>
     </section>
@@ -103,6 +118,7 @@ export async function renderOrder(container) {
   buildVolumeChips();
   updatePreview();
   updatePoint();
+  recomputePrice();
 
   const mapApi = createMap('order-map', {
     drivers,
@@ -111,12 +127,12 @@ export async function renderOrder(container) {
       state.lat = Number(lat.toFixed(6));
       state.lng = Number(lng.toFixed(6));
       updatePoint();
+      recomputePrice();
       persistDraft();
       setError('');
     },
     onFallback: () => markMapFallback(),
   });
-
   if (mapApi && mapApi.isFallback()) markMapFallback();
 
   addressInput.addEventListener('input', () => {
@@ -124,6 +140,14 @@ export async function renderOrder(container) {
     updatePreview();
     persistDraft();
     setError('');
+  });
+
+  // Погода хранится в tariffs: демо-панель меняет её — цена пересчитывается сама.
+  const unsubscribe = subscribeData(async (event) => {
+    if (event && event.key === 'assenigo:tariffs') {
+      tariffs = await api.getTariffs();
+      recomputePrice();
+    }
   });
 
   document.getElementById('order-form').addEventListener('submit', async (event) => {
@@ -163,19 +187,65 @@ export async function renderOrder(container) {
   });
 
   return () => {
+    unsubscribe();
     if (mapApi) mapApi.destroy();
   };
 
+  // Цена считается по машине, которую выбрала бы система (клиент машину не выбирает).
+  function recomputePrice() {
+    const draftOrder = { lat: state.lat, lng: state.lng, volumeM3: state.volumeM3 };
+    const choice = pickDriver(draftOrder, drivers, orders);
+    const driver = choice ? drivers.find((item) => item.id === choice.driverId) || null : null;
+    const quote = calcPrice(draftOrder, driver, tariffs, { drivers, completedOrders });
+    renderPrice(quote);
+  }
+
+  function renderPrice(quote) {
+    const total = document.getElementById('price-total');
+    const note = document.getElementById('price-note');
+    const breakdown = document.getElementById('price-breakdown');
+    if (!quote) {
+      total.textContent = '— ₽';
+      note.textContent = 'Тарифы недоступны, цену уточнит оператор.';
+      breakdown.innerHTML = '';
+      return;
+    }
+    total.textContent = `${priceFormatter.format(quote.price)} ₽`;
+    note.textContent = state.lat === null
+      ? 'Поставьте точку на карте, чтобы посчитать километры.'
+      : 'Итог до заказа. Оплата наличными водителю.';
+
+    const b = quote.breakdown;
+    const c = quote.coefficients;
+    const weather = WEATHER_LABELS[tariffs && tariffs.weather] || 'ясно';
+    const kmLabel = quote.distanceKm !== null ? ` · ${kmFormatter.format(quote.distanceKm)} км` : '';
+    const rows = [
+      ['База', money(b.base)],
+      [`Километры${kmLabel}`, money(b.km)],
+      [`Погода · ${weather} ×${c.weather}`, signed(b.weather)],
+      [`Рейтинг водителя ×${c.rating}`, signed(b.rating)],
+      [`Загруженность ×${c.load}`, signed(b.load)],
+      [`Скидка за 10 заказов · ${quote.discountPct}%`, b.discount > 0 ? `−${money(b.discount)}` : money(0)],
+      ['Итого', money(quote.price)],
+    ];
+    breakdown.innerHTML = rows.map(([label, value]) =>
+      `<div class="summary__row"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  }
+
   // Автовыбор: клиент машину не выбирает, её назначает pickDriver.
   async function submitOrder(address) {
-    const [freshDrivers, orders] = await Promise.all([api.getDrivers(), api.getOrders()]);
-    const choice = pickDriver(
-      { address, lat: state.lat, lng: state.lng, volumeM3: state.volumeM3 },
-      freshDrivers,
-      orders,
-    );
+    const [freshDrivers, freshOrders, freshTariffs, freshClients] = await Promise.all([
+      api.getDrivers(), api.getOrders(), api.getTariffs(), api.getClients(),
+    ]);
+    const draftOrder = { address, lat: state.lat, lng: state.lng, volumeM3: state.volumeM3 };
+    const choice = pickDriver(draftOrder, freshDrivers, freshOrders);
     const driver = choice ? freshDrivers.find((item) => item.id === choice.driverId) || null : null;
     const assignment = choice ? buildAssignment(driver, choice.reason) : null;
+    const freshClient = freshClients.find((item) => item.id === user.id) || null;
+    const quote = calcPrice(draftOrder, driver, freshTariffs, {
+      drivers: freshDrivers,
+      completedOrders: freshClient ? Number(freshClient.completedOrders) || 0 : 0,
+    });
 
     const order = await api.createOrder({
       clientId: user.id,
@@ -186,6 +256,9 @@ export async function renderOrder(container) {
       driverId: choice ? choice.driverId : null,
       status: choice ? 'assigned' : 'new',
       assignment,
+      price: quote ? quote.price : null,
+      priceBreakdown: quote ? quote.breakdown : null,
+      discountPct: quote ? quote.discountPct : 0,
       supportNote: choice ? '' : NO_DRIVERS_NOTE,
     });
     if (choice) await api.updateDriver(choice.driverId, { status: 'busy' });
@@ -197,13 +270,13 @@ export async function renderOrder(container) {
     wrap.innerHTML = VOLUMES
       .map((volume) => `<button type="button" class="chip" data-volume="${volume}">${volume} м³</button>`)
       .join('');
-
     wrap.addEventListener('click', (event) => {
       const chip = event.target.closest('.chip');
       if (!chip) return;
       state.volumeM3 = Number(chip.dataset.volume);
       syncChips();
       updatePreview();
+      recomputePrice();
       persistDraft();
       setError('');
     });
@@ -228,13 +301,7 @@ export async function renderOrder(container) {
   }
 
   function persistDraft() {
-    saveDraft({
-      clientId: user.id,
-      address: state.address,
-      volumeM3: state.volumeM3,
-      lat: state.lat,
-      lng: state.lng,
-    });
+    saveDraft({ clientId: user.id, address: state.address, volumeM3: state.volumeM3, lat: state.lat, lng: state.lng });
   }
 
   function resetForm() {
@@ -246,21 +313,24 @@ export async function renderOrder(container) {
     syncChips();
     updatePreview();
     updatePoint();
+    recomputePrice();
     if (mapApi) mapApi.clearPoint();
   }
 
   function showSuccess(order) {
     const assigned = Boolean(order.driverId);
     const assignment = order.assignment || null;
-
-    document.getElementById('success-title').textContent = assigned
-      ? 'Машину назначила система'
-      : 'Свободных машин нет';
+    document.getElementById('success-title').textContent = assigned ? 'Машину назначила система' : 'Свободных машин нет';
     document.getElementById('success-id').textContent = `Заказ ${order.id}`;
     document.getElementById('success-summary').textContent = `${order.address} · ${order.volumeM3} м³`;
+    document.getElementById('success-price').textContent = order.price !== null
+      ? `Стоимость: ${priceFormatter.format(order.price)} ₽`
+      : 'Стоимость уточнит оператор.';
     document.getElementById('success-note').textContent = assigned
       ? 'Выбрать или поменять машину нельзя: её назначает система по расстоянию, рейтингу и уровню бака.'
       : `${NO_DRIVERS_NOTE} Отмена и споры — по телефону поддержки: ${SUPPORT_PHONE}.`;
+    document.getElementById('success-track').href = `#/track/${order.id}`;
+    document.getElementById('success-track').hidden = !assigned;
 
     const reason = document.getElementById('success-reason');
     reason.hidden = !assigned;
@@ -270,7 +340,6 @@ export async function renderOrder(container) {
       document.getElementById('reason-tank').textContent = `${assignment.tankPct} %`;
       document.getElementById('reason-rating').textContent = `${Number(assignment.rating).toFixed(1)} из 5`;
     }
-
     successBox.hidden = false;
     successBox.focus({ preventScroll: true });
     successBox.scrollIntoView({ block: 'nearest' });
@@ -284,6 +353,16 @@ export async function renderOrder(container) {
     pointHint.textContent = 'Карта недоступна — укажите адрес текстом, оператор уточнит точку.';
     pointValue.textContent = '';
   }
+}
+
+function money(value) {
+  return `${priceFormatter.format(Math.round(Number(value) || 0))} ₽`;
+}
+
+function signed(value) {
+  const number = Math.round(Number(value) || 0);
+  if (number === 0) return money(0);
+  return number > 0 ? `+${money(number)}` : `−${money(Math.abs(number))}`;
 }
 
 function formatDistance(km) {

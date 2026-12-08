@@ -86,9 +86,14 @@ function scoreDriver(driver, point) {
 
 function readPoint(order) {
   if (!order) return null;
-  const lat = Number(order.lat);
-  const lng = Number(order.lng);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  // Number(null) === 0, поэтому null/undefined/'' отсекаем явно.
+  if (!isCoord(order.lat) || !isCoord(order.lng)) return null;
+  return { lat: Number(order.lat), lng: Number(order.lng) };
+}
+
+function isCoord(value) {
+  if (value === null || value === undefined || value === '') return false;
+  return Number.isFinite(Number(value));
 }
 
 function readNumber(value) {

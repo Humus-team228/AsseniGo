@@ -6,6 +6,7 @@ const KEYS = {
   clients: 'assenigo:clients',
   orders: 'assenigo:orders',
   tariffs: 'assenigo:tariffs',
+  messages: 'assenigo:messages',
 };
 
 const SEED_FILES = {
@@ -37,14 +38,17 @@ export function initApi() {
 }
 
 async function seedIfNeeded() {
-  const missing = Object.entries(KEYS).filter(([, key]) => read(key, null) === null);
+  // Журнал сообщений стартует пустым: seed-файла для него нет.
+  if (read(KEYS.messages, null) === null) write(KEYS.messages, []);
+
+  const missing = Object.entries(SEED_FILES).filter(([name]) => read(KEYS[name], null) === null);
   if (missing.length === 0) return;
 
   const loaded = await Promise.all(
-    missing.map(async ([name, key]) => {
-      const response = await fetch(new URL(`../data/${SEED_FILES[name]}`, import.meta.url));
-      if (!response.ok) throw new Error(`Не удалось загрузить ${SEED_FILES[name]}`);
-      return [key, await response.json()];
+    missing.map(async ([name, file]) => {
+      const response = await fetch(new URL(`../data/${file}`, import.meta.url));
+      if (!response.ok) throw new Error(`Не удалось загрузить ${file}`);
+      return [KEYS[name], await response.json()];
     }),
   );
 
@@ -98,6 +102,11 @@ export async function getLatestOrderByClient(clientId) {
   return orders[0] || null;
 }
 
+export async function getOrderById(orderId) {
+  const orders = await getOrders();
+  return orders.find((order) => order.id === orderId) || null;
+}
+
 export async function createOrder(input) {
   const orders = await getOrders();
   const now = new Date().toISOString();
@@ -115,9 +124,9 @@ export async function createOrder(input) {
     volumeM3: Number(input.volumeM3),
     status: assigned ? 'assigned' : 'new',
     assignment: assigned ? input.assignment || null : null,
-    price: null,
-    priceBreakdown: null,
-    discountPct: 0,
+    price: input.price ?? null,
+    priceBreakdown: input.priceBreakdown ?? null,
+    discountPct: input.discountPct ?? 0,
     score: null,
     createdAt: now,
     history,
@@ -128,6 +137,7 @@ export async function createOrder(input) {
   if (!write(KEYS.orders, orders)) {
     throw new Error('Не удалось сохранить заказ в localStorage');
   }
+  await notifyStatus(order);
   return order;
 }
 
@@ -144,18 +154,20 @@ export async function updateOrder(orderId, patch) {
   return next;
 }
 
-// Меняет статус и дописывает шаг в историю заказа.
+// Меняет статус, дописывает шаг в историю и пишет сообщение в журнал.
 export async function setOrderStatus(orderId, status, patch = {}) {
   const orders = await getOrders();
   const order = orders.find((item) => item.id === orderId);
   if (!order) return null;
 
   const at = new Date().toISOString();
-  return updateOrder(orderId, {
+  const next = await updateOrder(orderId, {
     ...patch,
     status,
     history: [...(Array.isArray(order.history) ? order.history : []), { status, at }],
   });
+  if (next) await notifyStatus(next);
+  return next;
 }
 
 // Ставит машину на заказ, помечает её занятой и пишет шаг в историю.
@@ -220,6 +232,70 @@ export async function saveDriverSensors(patches) {
     throw new Error('Не удалось сохранить данные датчиков');
   }
   return true;
+}
+
+// ---------- Журнал сообщений (СМС/Telegram — заглушки) ----------
+
+export async function getMessages() {
+  return read(KEYS.messages, []);
+}
+
+// Реальных отправок нет: только запись в журнал. state = 'logged'.
+export async function writeMessage(channel, to, text, orderId) {
+  const messages = await getMessages();
+  const message = {
+    id: `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    channel,
+    to,
+    text,
+    orderId: orderId || null,
+    at: new Date().toISOString(),
+    state: 'logged',
+  };
+  messages.unshift(message);
+  if (!write(KEYS.messages, messages)) {
+    throw new Error('Не удалось записать сообщение в журнал');
+  }
+  return message;
+}
+
+// Тексты статусов для клиента. Telegram водителю — только о новом заказе.
+const STATUS_TEXT = {
+  new: 'Заказ принят, подбираем свободную машину.',
+  assigned: 'Машина назначена, водитель скоро подтвердит.',
+  accepted: 'Водитель принял заказ.',
+  en_route: 'Машина выехала к вам.',
+  on_site: 'Машина на объекте, идёт откачка.',
+  completed: 'Заказ выполнен. Спасибо! Оцените водителя.',
+  rejected: 'Водитель отказался, подбираем другую машину.',
+  cancelled: 'Заказ отменён оператором.',
+  rescheduled: 'Заказ перенесён оператором.',
+  refunded: 'По заказу оформлен возврат.',
+};
+
+// Вызывается при каждой смене статуса: СМС клиенту, Telegram водителю.
+async function notifyStatus(order) {
+  const text = STATUS_TEXT[order.status];
+  if (!text) return;
+
+  const clients = await getClients();
+  const client = clients.find((item) => item.id === order.clientId);
+  if (client) {
+    await writeMessage('sms', client.phone, `АссениGo: ${text}`, order.id);
+  }
+
+  if (order.status === 'assigned' && order.driverId) {
+    const drivers = await getDrivers();
+    const driver = drivers.find((item) => item.id === order.driverId);
+    if (driver) {
+      await writeMessage(
+        'telegram',
+        driver.phone,
+        `Новый заказ ${order.id}: ${order.address}, ${order.volumeM3} м³.`,
+        order.id,
+      );
+    }
+  }
 }
 
 export async function findUserByPhone(phone) {

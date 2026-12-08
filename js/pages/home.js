@@ -110,6 +110,7 @@ function renderLatestOrder(order) {
       <p class="order-id"></p>
       <p class="latest-address"></p>
       <p class="hint"></p>
+      <div class="hero__actions latest-actions"></div>
     </div>
   `;
 
@@ -123,6 +124,20 @@ function renderLatestOrder(order) {
       : '',
     formatDate(order.createdAt),
   ].filter(Boolean).join(' · ');
+
+  const actions = section.querySelector('.latest-actions');
+  const trackLink = document.createElement('a');
+  trackLink.className = 'btn btn--ghost';
+  trackLink.href = `#/track/${order.id}`;
+  trackLink.textContent = 'Следить за машиной';
+  actions.append(trackLink);
+  if (order.status === 'completed' && order.score === null) {
+    const rateLink = document.createElement('a');
+    rateLink.className = 'btn btn--accent';
+    rateLink.href = `#/rate/${order.id}`;
+    rateLink.textContent = 'Оценить';
+    actions.append(rateLink);
+  }
 }
 
 function renderServices(services) {

@@ -189,7 +189,7 @@ function buildDevPanel() {
 
   const weather = panel.querySelector('#dev-weather');
   weather.addEventListener('change', () => {
-    // Погода влияет на цену в следующем этапе; сейчас сохраняем выбор.
+    // Погода влияет на цену: экран заказа пересчитает её по подписке на tariffs.
     updateTariffs({ weather: weather.value }).catch(() => {});
   });
 
