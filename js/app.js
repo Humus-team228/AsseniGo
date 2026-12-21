@@ -5,7 +5,9 @@ import { renderHome } from './pages/home.js';
 import { renderOrder } from './pages/order.js';
 import { renderTrack } from './pages/track.js';
 import { renderRate } from './pages/rate.js';
+import { renderHistory } from './pages/history.js';
 import { renderDriver } from './pages/driver.js';
+import { renderAdmin } from './pages/admin.js';
 import { startSimulation } from './sim.js';
 
 const ROLE_HOME = { client: '/', driver: '/driver', admin: '/admin' };
@@ -15,6 +17,7 @@ const NAV_ITEMS = {
   client: [
     { href: '#/', label: 'Главная', icon: '⌂' },
     { href: '#/order', label: 'Заказ', icon: '＋' },
+    { href: '#/history', label: 'История', icon: '↺' },
   ],
   driver: [{ href: '#/driver', label: 'Кабинет', icon: '⌂' }],
   admin: [{ href: '#/admin', label: 'Админка', icon: '⌂' }],
@@ -31,14 +34,10 @@ const routes = [
   { path: '/order', roles: ['client'], render: renderOrder },
   { path: '/track/:id', roles: ['client'], render: renderTrack },
   { path: '/rate/:id', roles: ['client'], render: renderRate },
+  { path: '/history', roles: ['client'], render: renderHistory },
   { path: '/driver', roles: ['driver'], render: renderDriver },
-  {
-    path: '/admin',
-    roles: ['admin'],
-    render: roleStub('Админ-панель', 'Админ-панель появится в следующей версии прототипа.'),
-  },
+  { path: '/admin', roles: ['admin'], render: renderAdmin },
 ];
-
 const app = document.getElementById('app');
 let pageCleanup = null;
 let renderToken = 0;
@@ -263,12 +262,6 @@ function renderEmpty(container, title, text, withHomeLink = false) {
   `;
   container.querySelector('h2').textContent = title;
   container.querySelector('p').textContent = text;
-}
-
-function roleStub(title, text) {
-  return async (container) => {
-    renderEmpty(container, title, text);
-  };
 }
 
 function markActiveNav(path) {

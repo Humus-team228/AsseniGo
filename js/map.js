@@ -14,6 +14,7 @@ export function createMap(containerId, options = {}) {
     map: null,
     driversLayer: null,
     pointMarker: null,
+    routeLine: null,
     fallback: false,
     tileTimer: null,
     onResize: null,
@@ -23,6 +24,7 @@ export function createMap(containerId, options = {}) {
     setDrivers,
     setPoint,
     clearPoint,
+    setRoute,
     isFallback: () => state.fallback,
     destroy,
   };
@@ -102,7 +104,7 @@ export function createMap(containerId, options = {}) {
         return !driver.blocked && Number.isFinite(tank) && tank < 100;
       })
       .forEach((driver) => {
-        if (!Number.isFinite(Number(driver.lat)) || !Number.isFinite(Number(driver.lng))) return;
+        if (!isCoord(driver.lat) || !isCoord(driver.lng)) return;
 
         const status = driver.status === 'busy' ? 'busy' : 'free';
         const icon = window.L.divIcon({
@@ -144,6 +146,25 @@ export function createMap(containerId, options = {}) {
     }
   }
 
+  // Прямая линия маршрута от машины до адреса, без внешнего сервиса.
+  function setRoute(from, to) {
+    if (state.routeLine) {
+      state.routeLine.remove();
+      state.routeLine = null;
+    }
+    if (state.fallback || !state.map) return;
+    const start = readPoint(from);
+    const end = readPoint(to);
+    if (!start || !end) return;
+
+    state.routeLine = window.L.polyline([start, end], {
+      color: '#5B3A29',
+      weight: 4,
+      opacity: 0.85,
+      dashArray: '8 8',
+    }).addTo(state.map);
+  }
+
   function showFallback(message) {
     if (state.fallback) return;
     state.fallback = true;
@@ -162,6 +183,7 @@ export function createMap(containerId, options = {}) {
     }
     state.driversLayer = null;
     state.pointMarker = null;
+    state.routeLine = null;
 
     container.innerHTML = '';
     const box = document.createElement('div');
@@ -202,7 +224,18 @@ export function createMap(containerId, options = {}) {
     }
     state.driversLayer = null;
     state.pointMarker = null;
+    state.routeLine = null;
   }
+}
+
+function readPoint(value) {
+  if (!value || !isCoord(value.lat) || !isCoord(value.lng)) return null;
+  return [Number(value.lat), Number(value.lng)];
+}
+
+function isCoord(value) {
+  if (value === null || value === undefined || value === '') return false;
+  return Number.isFinite(Number(value));
 }
 
 function buildTooltip(driver) {

@@ -4,7 +4,17 @@
 // Данные (заказы, машины) и черновик — в localStorage, общем для вкладок.
 const USER_KEY = 'assenigo:user';
 const DRAFT_KEY = 'assenigo:draft';
-const DATA_KEYS = new Set(['assenigo:drivers', 'assenigo:orders', 'assenigo:tariffs']);
+const DATA_KEYS = new Set([
+  'assenigo:services',
+  'assenigo:drivers',
+  'assenigo:clients',
+  'assenigo:orders',
+  'assenigo:tariffs',
+  'assenigo:messages',
+  'assenigo:complaints',
+  'assenigo:failures',
+  'assenigo:supportCalls',
+]);
 const listeners = new Set();
 
 let state = { user: readJson(USER_KEY, null, window.sessionStorage) };

@@ -40,11 +40,7 @@ h1, h2, h3, p { margin-top: 0; }
 
 /* Шапка и навигация */
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
-.topbar {
-  position: sticky; top: 0; z-index: 500;
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 16px; background: var(--green); color: #fff;
-}
+.topbar { position: sticky; top: 0; z-index: 500; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--green); color: #fff; }
 .brand { color: #fff; text-decoration: none; font-weight: 800; font-size: 1.3rem; letter-spacing: .2px; }
 .brand span { color: var(--lime); }
 .topbar__user { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: .85rem; }
@@ -53,10 +49,7 @@ h1, h2, h3, p { margin-top: 0; }
   padding: 4px 9px; white-space: nowrap;
 }
 .topbar__name { display: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.logout {
-  min-height: 44px; padding: 8px 12px; border-radius: 10px; cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, .55); background: transparent; color: #fff;
-}
+.logout { min-height: 44px; padding: 8px 12px; border-radius: 10px; cursor: pointer; border: 1px solid rgba(255, 255, 255, .55); background: transparent; color: #fff; }
 .mainnav { display: flex; gap: 4px; }
 .mainnav a {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -195,6 +188,9 @@ h1, h2, h3, p { margin-top: 0; }
 .timeline__time { color: var(--muted); font-size: .8rem; }
 .track-actions { margin-top: 16px; display: grid; gap: 10px; }
 .latest-actions { margin-top: 12px; }
+.legend-line { width: 22px; height: 0; border-top: 3px dashed var(--brown); }
+.history-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.history-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 /* Оценка 1–5 */
 .stars { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
