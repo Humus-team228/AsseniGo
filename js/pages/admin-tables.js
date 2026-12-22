@@ -83,9 +83,9 @@ function renderDrivers(data) {
     const tank = Math.round(Number(driver.tankPct) || 0);
     const blockedLabel = driver.blocked ? 'Заблокирован' : 'Активен';
     const actionLabel = driver.blocked ? 'Разблокировать' : 'Заблокировать';
-    const actionClass = driver.blocked ? 'btn--ghost' : 'btn--danger';
+    const actionClass = driver.blocked ? 'btn--ghost' : 'btn--danger'; const actionName = driver.blocked ? 'unblock-driver' : 'block-driver';
     const action = `<button type="button" class="btn ${actionClass} btn--sm"
-      data-action="toggle-driver" data-driver-id="${esc(driver.id)}">${esc(actionLabel)}</button>`;
+      data-driver-action="${actionName}" data-driver-id="${esc(driver.id)}">${esc(actionLabel)}</button>`;
     return [
       esc(driver.name),
       esc(driver.phone),

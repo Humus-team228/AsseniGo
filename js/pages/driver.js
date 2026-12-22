@@ -4,6 +4,7 @@ import { applyRefusal } from '../logic/rating.js';
 import { getUser, subscribeData } from '../store.js';
 import { buildOrderCard } from './driver-cards.js';
 import { createDriverMap, updateDriverMap } from './driver-map.js';
+import { startDriverSync } from './driver-sync.js';
 
 const SUPPORT_PHONE = '8 800 000-00-00';
 const SUPPORT_TEL = '88000000000';
@@ -23,6 +24,7 @@ export async function renderDriver(container) {
   let blockedShown = false;
   let stopped = false;
   let mapApi = null;
+  let lastFeedKey = '';
 
   if (!driver) {
     container.innerHTML = `
@@ -35,10 +37,19 @@ export async function renderDriver(container) {
   }
 
   mount();
-  const unsubscribe = subscribeData(onData);
+  const sync = startDriverSync({
+    loadState: async () => {
+      const [freshDriver, freshOrders] = await Promise.all([loadDriver(user.id), api.getOrders()]);
+      return freshDriver ? { driver: freshDriver, orders: freshOrders } : null;
+    },
+    onChange: applyState,
+    onError: (error) => console.error('Не удалось обновить кабинет водителя', error),
+  });
+  const unsubscribe = subscribeData(sync.onData);
   container.addEventListener('click', onClick);
   return () => {
     stopped = true;
+    sync.stop();
     unsubscribe();
     container.removeEventListener('click', onClick);
     destroyMap();
@@ -55,11 +66,13 @@ export async function renderDriver(container) {
       container.innerHTML = `
         <section class="empty">
           <h2>Аккаунт заблокирован</h2>
+          <p class="hint" id="drv-blocked-meta"></p>
           <p>Аккаунт заблокирован. Обратитесь в поддержку:
             <a href="tel:${SUPPORT_TEL}">${SUPPORT_PHONE}</a></p>
           <p class="hint">Разблокировать аккаунт может только оператор.</p>
         </section>
       `;
+      updateBlockedInfo();
       return;
     }
 
@@ -124,6 +137,12 @@ export async function renderDriver(container) {
     mapApi = null;
   }
 
+  function updateBlockedInfo() {
+    const meta = document.getElementById('drv-blocked-meta');
+    if (!meta) return;
+    meta.textContent = `Водитель: ${driver.name} · ${driver.plate} · ${driver.phone} · рейтинг ${Number(driver.rating || 0).toFixed(1)}`;
+  }
+
   function updateVitals() {
     const tank = Math.round(Number(driver.tankPct) || 0);
     const full = tank >= 100;
@@ -160,6 +179,7 @@ export async function renderDriver(container) {
       && ACTIVE_STATUSES.includes(order.status));
     empty.hidden = own.length > 0;
     list.replaceChildren(...own.map((order) => buildOrderCard(order, confirmOrderId)));
+    lastFeedKey = feedKey(orders, driver.id);
   }
 
   async function onClick(event) {
@@ -233,24 +253,22 @@ export async function renderDriver(container) {
     await api.assignOrder(orderId, next.driverId, buildAssignment(nextDriver, next.reason));
   }
 
-  async function onData(event) {
-    if (stopped) return;
-    if (event && event.key === 'assenigo:drivers') {
-      driver = await loadDriver(user.id);
-      if (stopped || !driver) return;
-      if (Boolean(driver.blocked) !== blockedShown) mount();
-      else {
-        updateVitals();
-        updateDriverMap(mapApi, driver, orders);
-      }
+  function applyState(fresh) {
+    const blockChanged = Boolean(fresh.driver.blocked) !== blockedShown;
+    const feedChanged = feedKey(fresh.orders, fresh.driver.id) !== lastFeedKey;
+    driver = fresh.driver;
+    orders = fresh.orders;
+    if (blockChanged) {
+      mount();
       return;
     }
-    if (event && event.key === 'assenigo:orders') {
-      orders = await api.getOrders();
-      if (stopped) return;
-      renderFeed();
-      updateDriverMap(mapApi, driver, orders);
+    if (driver.blocked) {
+      updateBlockedInfo();
+      return;
     }
+    updateVitals();
+    if (feedChanged) renderFeed();
+    updateDriverMap(mapApi, driver, orders);
   }
 
   function showNotice(message) {
@@ -264,4 +282,11 @@ export async function renderDriver(container) {
 function setText(id, value) {
   const node = document.getElementById(id);
   if (node) node.textContent = value;
+}
+
+function feedKey(orders, driverId) {
+  return (Array.isArray(orders) ? orders : [])
+    .filter((order) => order.driverId === driverId && ACTIVE_STATUSES.includes(order.status))
+    .map((order) => [order.id, order.status, order.volumeM3, order.address].join('|'))
+    .join(';');
 }
