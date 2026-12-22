@@ -105,6 +105,7 @@ export async function renderAdmin(container) {
   function setTab(tabId) {
     if (!ADMIN_TABS.some((tab) => tab.id === tabId)) return;
     activeTab = tabId;
+    pendingRender = false;
     tabsBox.querySelectorAll('[role="tab"]').forEach((button) => {
       const selected = button.dataset.tab === tabId;
       button.setAttribute('aria-selected', String(selected));
@@ -140,39 +141,57 @@ export async function renderAdmin(container) {
     if (refreshTimer) return;
     refreshTimer = window.setTimeout(async () => {
       refreshTimer = null;
+      const previousDrivers = driverTableSignature(data && data.drivers);
       try {
         await loadData();
         if (stopped) return;
+        if (activeTab === 'drivers' && pendingRender) {
+          pendingRender = false;
+          // Координаты машин меняются каждые 2 с: перерисовываем таблицу,
+          // только если изменились видимые в ней поля, чтобы не терять клики.
+          if (driverTableSignature(data.drivers) !== previousDrivers) renderActiveData();
+          return;
+        }
         if (pendingRender) {
           pendingRender = false;
           renderActiveData();
         }
       } catch (error) {
         console.error('Не удалось обновить админку', error);
+        pendingRender = false;
       }
     }, 0);
   }
 
   async function onPanelClick(event) {
-    const button = event.target.closest('[data-action="toggle-driver"]');
+    const button = event.target.closest('[data-driver-action]');
     if (!button || busy || !data) return;
-    const driver = data.drivers.find((item) => item.id === button.dataset.driverId);
+    const driverId = button.dataset.driverId;
+    const action = button.dataset.driverAction;
+    const driver = data.drivers.find((item) => item.id === driverId);
     if (!driver) return;
     busy = true;
     button.disabled = true;
     try {
-      if (driver.blocked) {
-        const patch = unblockDriver();
-        await api.updateDriver(driver.id, patch);
-        setNotice(`${driver.name} разблокирован. Рейтинг установлен ${Number(patch.rating).toFixed(1)}.`);
-      } else {
-        await api.updateDriver(driver.id, { blocked: true });
-        setNotice(`${driver.name} заблокирован.`);
+      let updated = null;
+      if (action === 'unblock-driver') {
+        updated = await api.updateDriver(driverId, unblockDriver());
+        if (!updated) throw new Error('Водитель не найден.');
+        setNotice(`${updated.name} разблокирован. Рейтинг установлен ${Number(updated.rating).toFixed(1)}.`);
+      } else if (action === 'block-driver') {
+        updated = await api.updateDriver(driverId, { blocked: true });
+        if (!updated) throw new Error('Водитель не найден.');
+        setNotice(`${updated.name} заблокирован.`);
+      }
+      await loadData();
+      if (!stopped) {
+        pendingRender = false;
+        renderActiveData();
       }
     } catch (error) {
       console.error('Не удалось изменить блокировку', error);
       setNotice('Не удалось сохранить действие. Попробуйте ещё раз.', true);
-      button.disabled = false;
+      if (button.isConnected) button.disabled = false;
     } finally {
       busy = false;
     }
@@ -260,4 +279,13 @@ export async function renderAdmin(container) {
     notice.hidden = false;
     notice.classList.toggle('notice--error', isError);
   }
+}
+
+// Подпись строки таблицы водителей без координат: движение машин каждые 2 с
+// не должно перерисовывать таблицу и сбивать нажатия кнопок.
+function driverTableSignature(drivers) {
+  return (Array.isArray(drivers) ? drivers : []).map((driver) => [
+    driver.id, driver.name, driver.phone, driver.plate, driver.rating,
+    driver.refusals, driver.tankPct, driver.status, driver.blocked,
+  ].join('|')).join(';');
 }
