@@ -1,0 +1,20 @@
+[
+  {
+    "id": "sup-1",
+    "clientId": "cl-2",
+    "orderId": "ord-1016",
+    "type": "dispute",
+    "comment": "Спор по объёму: клиент считает, что откачали меньше заявленного.",
+    "status": "registered",
+    "createdAt": "2026-10-02T09:00:00.000Z"
+  },
+  {
+    "id": "sup-2",
+    "clientId": "cl-5",
+    "orderId": "ord-1027",
+    "type": "refund",
+    "comment": "Возврат части оплаты за повреждённый шланг.",
+    "status": "registered",
+    "createdAt": "2026-10-24T10:30:00.000Z"
+  }
+]

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "fail-1",
+    "orderId": "ord-1004",
+    "type": "Датчик бака",
+    "description": "Показания бака обнулились на середине заказа, перезапуск эмулятора помог.",
+    "status": "resolved",
+    "createdAt": "2026-09-07T09:15:00.000Z"
+  },
+  {
+    "id": "fail-2",
+    "orderId": null,
+    "type": "Карта",
+    "description": "Плитки OpenStreetMap не загрузились за 7 секунд, включилась статичная схема.",
+    "status": "open",
+    "createdAt": "2026-10-19T08:40:00.000Z"
+  },
+  {
+    "id": "fail-3",
+    "orderId": "ord-1025",
+    "type": "GPS",
+    "description": "Координаты машины не обновлялись 30 секунд.",
+    "status": "open",
+    "createdAt": "2026-10-19T11:05:00.000Z"
+  }
+]

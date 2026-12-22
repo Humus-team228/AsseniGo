@@ -2,18 +2,14 @@ import * as api from '../api.js';
 import { pickDriver, buildAssignment } from '../logic/dispatch.js';
 import { applyRefusal } from '../logic/rating.js';
 import { getUser, subscribeData } from '../store.js';
+import { buildOrderCard } from './driver-cards.js';
+import { createDriverMap, updateDriverMap } from './driver-map.js';
 
 const SUPPORT_PHONE = '8 800 000-00-00';
 const SUPPORT_TEL = '88000000000';
 // Порог блокировки лежит в tariffs.json; здесь только запасное значение для подписи.
 const DEFAULT_THRESHOLD = 3.5;
 const ACTIVE_STATUSES = ['assigned', 'accepted', 'en_route', 'on_site'];
-const STATUS_LABELS = { assigned: 'Назначен', accepted: 'Принят', en_route: 'В пути', on_site: 'На объекте' };
-const NEXT_STEP = {
-  accepted: { action: 'en_route', label: 'В пути' },
-  en_route: { action: 'on_site', label: 'На объекте' },
-  on_site: { action: 'complete', label: 'Завершить' },
-};
 const STATUS_ACTIONS = { accept: 'accepted', en_route: 'en_route', on_site: 'on_site' };
 
 export async function renderDriver(container) {
@@ -26,6 +22,7 @@ export async function renderDriver(container) {
   let confirmOrderId = null;
   let blockedShown = false;
   let stopped = false;
+  let mapApi = null;
 
   if (!driver) {
     container.innerHTML = `
@@ -44,6 +41,7 @@ export async function renderDriver(container) {
     stopped = true;
     unsubscribe();
     container.removeEventListener('click', onClick);
+    destroyMap();
   };
 
   async function loadDriver(driverId) {
@@ -52,6 +50,7 @@ export async function renderDriver(container) {
 
   function mount() {
     blockedShown = Boolean(driver.blocked);
+    destroyMap();
     if (driver.blocked) {
       container.innerHTML = `
         <section class="empty">
@@ -89,6 +88,18 @@ export async function renderDriver(container) {
         </div>
         <section class="section">
           <div class="section__head">
+            <h2>Маршрут к заказу</h2>
+            <span class="demo-badge">Демо: данные датчика — эмуляция</span>
+          </div>
+          <div id="drv-map" class="map"><div class="map-loading">Загружаем карту…</div></div>
+          <div class="map-legend">
+            <span class="legend-item"><span class="legend-dot legend-dot--busy"></span>Машина</span>
+            <span class="legend-item"><span class="legend-line"></span>Маршрут</span>
+          </div>
+          <p class="hint" id="drv-route-note"></p>
+        </section>
+        <section class="section">
+          <div class="section__head">
             <h2>Назначенные заказы</h2>
             <p class="section__note">Порог блокировки: ${threshold}</p>
           </div>
@@ -104,6 +115,13 @@ export async function renderDriver(container) {
     document.getElementById('drv-name').textContent = `${driver.name} · ${driver.plate}`;
     updateVitals();
     renderFeed();
+    mapApi = createDriverMap(driver, orders);
+  }
+
+  function destroyMap() {
+    if (!mapApi) return;
+    mapApi.destroy();
+    mapApi = null;
   }
 
   function updateVitals() {
@@ -141,63 +159,7 @@ export async function renderDriver(container) {
     const own = orders.filter((order) => order.driverId === driver.id
       && ACTIVE_STATUSES.includes(order.status));
     empty.hidden = own.length > 0;
-    list.replaceChildren(...own.map(buildOrderCard));
-  }
-
-  function buildOrderCard(order) {
-    const item = document.createElement('li');
-    item.className = 'card order-card';
-    const head = document.createElement('div');
-    head.className = 'order-card__head';
-    const title = document.createElement('h3');
-    title.textContent = order.address;
-    const chip = document.createElement('span');
-    chip.className = 'status-pill';
-    chip.textContent = STATUS_LABELS[order.status] || order.status;
-    head.append(title, chip);
-    const meta = document.createElement('p');
-    meta.className = 'order-card__meta';
-    meta.textContent = `Заказ ${order.id} · ${order.volumeM3} м³ · оплата наличными водителю`;
-
-    item.append(head, meta, buildActions(order));
-    return item;
-  }
-
-  function buildActions(order) {
-    const box = document.createElement('div');
-    box.className = 'order-actions';
-
-    if (order.status === 'assigned' && confirmOrderId === order.id) {
-      const text = document.createElement('p');
-      text.className = 'order-confirm__text';
-      text.textContent = 'Отказаться от заказа? Рейтинг снизится на 0.3, заказ уйдёт другой машине.';
-      box.append(text,
-        makeButton('Да, отказаться', 'refuse-confirm', order.id, 'btn btn--danger'),
-        makeButton('Оставить', 'refuse-cancel', order.id, 'btn btn--ghost'));
-      return box;
-    }
-    if (order.status === 'assigned') {
-      box.append(
-        makeButton('Принять', 'accept', order.id, 'btn btn--primary'),
-        makeButton('Отказаться', 'refuse', order.id, 'btn btn--danger'),
-      );
-      return box;
-    }
-    const step = NEXT_STEP[order.status];
-    if (step) {
-      box.classList.add('order-actions--single');
-      box.append(makeButton(step.label, step.action, order.id, 'btn btn--primary'));
-    }
-    return box;
-  }
-
-  function makeButton(label, action, orderId, className) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = className;
-    Object.assign(button.dataset, { action, order: orderId });
-    button.textContent = label;
-    return button;
+    list.replaceChildren(...own.map((order) => buildOrderCard(order, confirmOrderId)));
   }
 
   async function onClick(event) {
@@ -277,12 +239,17 @@ export async function renderDriver(container) {
       driver = await loadDriver(user.id);
       if (stopped || !driver) return;
       if (Boolean(driver.blocked) !== blockedShown) mount();
-      else updateVitals();
+      else {
+        updateVitals();
+        updateDriverMap(mapApi, driver, orders);
+      }
       return;
     }
     if (event && event.key === 'assenigo:orders') {
       orders = await api.getOrders();
+      if (stopped) return;
       renderFeed();
+      updateDriverMap(mapApi, driver, orders);
     }
   }
 

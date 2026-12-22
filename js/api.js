@@ -7,6 +7,9 @@ const KEYS = {
   orders: 'assenigo:orders',
   tariffs: 'assenigo:tariffs',
   messages: 'assenigo:messages',
+  complaints: 'assenigo:complaints',
+  failures: 'assenigo:failures',
+  supportCalls: 'assenigo:supportCalls',
 };
 
 const SEED_FILES = {
@@ -15,7 +18,20 @@ const SEED_FILES = {
   clients: 'clients.json',
   orders: 'orders.json',
   tariffs: 'tariffs.json',
+  complaints: 'complaints.json',
+  failures: 'failures.json',
+  supportCalls: 'supportCalls.json',
 };
+
+// Типы обращений оператора: какому типу соответствует новый статус заказа.
+export const SUPPORT_TYPES = [
+  { id: 'cancel', label: 'Отмена', status: 'cancelled' },
+  { id: 'reschedule', label: 'Перенос', status: 'rescheduled' },
+  { id: 'refund', label: 'Возврат', status: 'refunded' },
+  { id: 'dispute', label: 'Спор', status: null },
+];
+
+const ACTIVE_STATUSES = new Set(['assigned', 'accepted', 'en_route', 'on_site']);
 
 // tankFilledOrderId — внутреннее поле эмулятора: за какой заказ бак уже пополнен.
 const SENSOR_FIELDS = ['lat', 'lng', 'tankPct', 'drainingUntil', 'tankFilledOrderId'];
@@ -240,6 +256,74 @@ export async function getMessages() {
   return read(KEYS.messages, []);
 }
 
+export async function getComplaints() {
+  return read(KEYS.complaints, []);
+}
+
+export async function getFailures() {
+  return read(KEYS.failures, []);
+}
+
+export async function getSupportCalls() {
+  return read(KEYS.supportCalls, []);
+}
+
+// Обращение оператора: запись в supportCalls, смена статуса заказа
+// (для спора статус не меняется) и запись в журнал сообщений.
+export async function createSupportCall(input) {
+  const clientId = String((input && input.clientId) || '');
+  const orderId = String((input && input.orderId) || '');
+  const typeId = String((input && input.type) || '');
+  const comment = String((input && input.comment) || '').trim();
+  const type = SUPPORT_TYPES.find((item) => item.id === typeId);
+  if (!clientId || !orderId || !type || !comment) {
+    throw new Error('Заполните все поля обращения.');
+  }
+
+  const [calls, order, clients] = await Promise.all([
+    getSupportCalls(), getOrderById(orderId), getClients(),
+  ]);
+  if (!order) throw new Error('Заказ не найден.');
+
+  const call = {
+    id: makeSupportCallId(),
+    clientId,
+    orderId,
+    type: type.id,
+    comment,
+    status: 'registered',
+    createdAt: new Date().toISOString(),
+  };
+  calls.unshift(call);
+  if (!write(KEYS.supportCalls, calls)) {
+    throw new Error('Не удалось сохранить обращение в localStorage');
+  }
+
+  const note = [
+    order.supportNote,
+    `Обращение (${type.label.toLowerCase()}): ${comment}`,
+  ].filter(Boolean).join('\n');
+
+  if (type.status) {
+    await setOrderStatus(orderId, type.status, { supportNote: note });
+    // Отменённый/перенесённый заказ больше не держит машину занятой.
+    if (ACTIVE_STATUSES.has(order.status) && order.driverId) {
+      await updateDriver(order.driverId, { status: 'free' });
+    }
+  } else {
+    await updateOrder(orderId, { supportNote: note });
+  }
+
+  const client = clients.find((item) => item.id === clientId);
+  await writeMessage(
+    'support',
+    client ? client.phone : '',
+    `Обращение (${type.label.toLowerCase()}): ${comment}`,
+    orderId,
+  );
+  return call;
+}
+
 // Реальных отправок нет: только запись в журнал. state = 'logged'.
 export async function writeMessage(channel, to, text, orderId) {
   const messages = await getMessages();
@@ -329,6 +413,12 @@ function makeOrderId() {
   const stamp = Date.now().toString(36);
   const random = Math.random().toString(36).slice(2, 6);
   return `ord-${stamp}-${random}`;
+}
+
+function makeSupportCallId() {
+  const stamp = Date.now().toString(36);
+  const random = Math.random().toString(36).slice(2, 6);
+  return `sup-${stamp}-${random}`;
 }
 
 function read(key, fallback) {
