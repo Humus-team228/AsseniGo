@@ -1,4 +1,2 @@
 - name: issue-metrics
-  # You may pin to the exact commit or the version.
-  # uses: github-community-projects/issue-metrics@4f29f34d9d831fe224cbc6c8a0d711415ebd01b1
-  uses: github-community-projects/issue-metrics@v3.1.1
+  uses: github-community-projects/issue-metrics@v5.0.3
